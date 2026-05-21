@@ -5,6 +5,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:local_notifier/local_notifier.dart';
+import 'package:path/path.dart' as p;
 import 'package:system_tray/system_tray.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -167,7 +168,7 @@ class WindowsStartupService {
   static Future<bool> setLaunchAtStartup(bool enabled) async {
     if (!Platform.isWindows) return false;
     final exePath = Platform.resolvedExecutable;
-    final quoted = '"$exePath"';
+    final quoted = '"$exePath" --background';
 
     final args = enabled
         ? ['add', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run', '/v', _appName, '/t', 'REG_SZ', '/d', quoted, '/f']
@@ -185,6 +186,68 @@ class WindowsStartupService {
       runInShell: true,
     );
     return result.exitCode == 0;
+  }
+}
+
+class LinuxStartupService {
+  static const String _desktopFileName = 'project_y.desktop';
+
+  static String _escapeDesktopExecArg(String value) => value.replaceAll('\\', r'\\').replaceAll(' ', r'\ ');
+
+  static Future<File?> _desktopFile() async {
+    if (!Platform.isLinux) return null;
+    final home = Platform.environment['HOME'];
+    if (home == null || home.isEmpty) return null;
+    final dir = Directory(p.join(home, '.config', 'autostart'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return File(p.join(dir.path, _desktopFileName));
+  }
+
+  static Future<bool> setLaunchAtStartup(bool enabled) async {
+    final file = await _desktopFile();
+    if (file == null) return false;
+
+    if (!enabled) {
+      if (await file.exists()) {
+        await file.delete();
+      }
+      return true;
+    }
+
+    final exec = '${_escapeDesktopExecArg(Platform.resolvedExecutable)} --background';
+    await file.writeAsString('''
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Project Y
+Exec=$exec
+Terminal=false
+X-GNOME-Autostart-enabled=true
+''');
+    return true;
+  }
+
+  static Future<bool> isLaunchAtStartupEnabled() async {
+    final file = await _desktopFile();
+    if (file == null || !await file.exists()) return false;
+    final content = await file.readAsString();
+    return content.contains('--background');
+  }
+}
+
+class StartupService {
+  static Future<bool> setLaunchAtStartup(bool enabled) async {
+    if (Platform.isWindows) return WindowsStartupService.setLaunchAtStartup(enabled);
+    if (Platform.isLinux) return LinuxStartupService.setLaunchAtStartup(enabled);
+    return false;
+  }
+
+  static Future<bool> isLaunchAtStartupEnabled() async {
+    if (Platform.isWindows) return WindowsStartupService.isLaunchAtStartupEnabled();
+    if (Platform.isLinux) return LinuxStartupService.isLaunchAtStartupEnabled();
+    return false;
   }
 }
 
@@ -579,8 +642,9 @@ class GlassBottomBar extends StatelessWidget {
 
 // ===================================================================================
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  final startInBackground = args.contains('--background') || args.contains('--autostart');
 
   // 初始化 INI
   await ConfigService.init();
@@ -598,9 +662,9 @@ Future<void> main() async {
   // 启动即自动监测
   unawaited(globalMonitor.connectAndMonitor());
 
-  // 校准开机启动开关（Windows）
-  if (Platform.isWindows) {
-    globalMonitor.launchAtStartup = await WindowsStartupService.isLaunchAtStartupEnabled();
+  // 校准开机启动开关（Windows / Linux）
+  if (Platform.isWindows || Platform.isLinux) {
+    globalMonitor.launchAtStartup = await StartupService.isLaunchAtStartupEnabled();
     await _saveAllToIni(); // 写回 ini 保持一致
   }
 
@@ -612,8 +676,10 @@ Future<void> main() async {
       title: '外设电量',
     );
     await windowManager.waitUntilReadyToShow(options, () async {
-      await windowManager.show();
-      await windowManager.focus();
+      if (!startInBackground) {
+        await windowManager.show();
+        await windowManager.focus();
+      }
     });
   }
 
@@ -1125,7 +1191,7 @@ class MockSwitchesPage extends StatelessWidget {
                     onChanged: (v) async {
                       await globalMonitor.updateSettings(startup: v);
 
-                      final ok = await WindowsStartupService.setLaunchAtStartup(v);
+                      final ok = await StartupService.setLaunchAtStartup(v);
                       if (!ok && context.mounted) {
                         await globalMonitor.updateSettings(startup: !v);
                         ScaffoldMessenger.of(context).showSnackBar(
