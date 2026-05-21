@@ -8,6 +8,7 @@ class AppConfigData {
   String themeSeed; // sakuraPink/grassGreen/oceanBlue/vitalityYellow/mikuGreen
 
   bool launchAtStartup;
+  bool showMainWindowOnStartup;
   bool backgroundMonitor;
   bool lowBatteryAlert;
 
@@ -15,6 +16,7 @@ class AppConfigData {
     this.themeMode = 'system',
     this.themeSeed = 'oceanBlue',
     this.launchAtStartup = false,
+    this.showMainWindowOnStartup = false,
     this.backgroundMonitor = true,
     this.lowBatteryAlert = true,
   });
@@ -53,6 +55,7 @@ seed=oceanBlue
 
 [settings]
 launch_at_startup=false
+show_main_window_on_startup=false
 background_monitor=true
 low_battery_alert=true
 ''';
@@ -67,24 +70,27 @@ low_battery_alert=true
       themeMode: ini.get('theme', 'mode') ?? 'system',
       themeSeed: ini.get('theme', 'seed') ?? 'oceanBlue',
       launchAtStartup: (ini.get('settings', 'launch_at_startup') ?? 'false').toLowerCase() == 'true',
+      showMainWindowOnStartup:
+          (ini.get('settings', 'show_main_window_on_startup') ?? 'false').toLowerCase() == 'true',
       backgroundMonitor: (ini.get('settings', 'background_monitor') ?? 'true').toLowerCase() == 'true',
       lowBatteryAlert: (ini.get('settings', 'low_battery_alert') ?? 'true').toLowerCase() == 'true',
     );
   }
-static Future<void> save(AppConfigData data) async {
-  await init();
+  static Future<void> save(AppConfigData data) async {
+    await init();
 
-  final ini = Config();
-  ini.addSection('theme');
-  ini.addSection('settings');
+    final ini = Config();
+    ini.addSection('theme');
+    ini.addSection('settings');
 
-  ini.set('theme', 'mode', data.themeMode);
-  ini.set('theme', 'seed', data.themeSeed);
+    ini.set('theme', 'mode', data.themeMode);
+    ini.set('theme', 'seed', data.themeSeed);
 
-  ini.set('settings', 'launch_at_startup', data.launchAtStartup.toString());
-  ini.set('settings', 'background_monitor', data.backgroundMonitor.toString());
-  ini.set('settings', 'low_battery_alert', data.lowBatteryAlert.toString());
+    ini.set('settings', 'launch_at_startup', data.launchAtStartup.toString());
+    ini.set('settings', 'show_main_window_on_startup', data.showMainWindowOnStartup.toString());
+    ini.set('settings', 'background_monitor', data.backgroundMonitor.toString());
+    ini.set('settings', 'low_battery_alert', data.lowBatteryAlert.toString());
 
-  await _file.writeAsString(ini.toString());
-}
+    await _file.writeAsString(ini.toString());
+  }
 }

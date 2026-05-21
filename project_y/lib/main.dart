@@ -155,20 +155,29 @@ Future<void> _saveAllToIni() async {
     themeMode: _themeModeToRaw(themeNotifier.value),
     themeSeed: _seedToRaw(seedNotifier.value),
     launchAtStartup: globalMonitor.launchAtStartup,
+    showMainWindowOnStartup: globalMonitor.showMainWindowOnStartup,
     backgroundMonitor: globalMonitor.backgroundMonitor,
     lowBatteryAlert: globalMonitor.lowBatteryAlert,
   );
   await ConfigService.save(data);
 }
 
+List<String> _buildStartupArgs(bool showMainWindowOnStartup) {
+  final args = <String>['--autostart'];
+  if (!showMainWindowOnStartup) {
+    args.add('--background');
+  }
+  return args;
+}
+
 // ==================== Windows 开机自启服务 ====================
 class WindowsStartupService {
   static const String _appName = 'ProjectYDeviceMonitor';
 
-  static Future<bool> setLaunchAtStartup(bool enabled) async {
+  static Future<bool> setLaunchAtStartup(bool enabled, {required bool showMainWindowOnStartup}) async {
     if (!Platform.isWindows) return false;
     final exePath = Platform.resolvedExecutable;
-    final quoted = '"$exePath" --background';
+    final quoted = '"$exePath" ${_buildStartupArgs(showMainWindowOnStartup).join(' ')}';
 
     final args = enabled
         ? ['add', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run', '/v', _appName, '/t', 'REG_SZ', '/d', quoted, '/f']
@@ -253,7 +262,7 @@ class LinuxStartupService {
     return File(p.join(dir.path, _desktopFileName));
   }
 
-  static Future<bool> setLaunchAtStartup(bool enabled) async {
+  static Future<bool> setLaunchAtStartup(bool enabled, {required bool showMainWindowOnStartup}) async {
     final file = await _desktopFile();
     if (file == null) return false;
 
@@ -264,8 +273,8 @@ class LinuxStartupService {
       return true;
     }
 
-    final exec =
-        '${_quoteDesktopExecArg(Platform.resolvedExecutable)} ${_quoteDesktopExecArg('--background')}';
+    final execArgs = _buildStartupArgs(showMainWindowOnStartup).map(_quoteDesktopExecArg).join(' ');
+    final exec = '${_quoteDesktopExecArg(Platform.resolvedExecutable)} $execArgs';
     await file.writeAsString('''
 [Desktop Entry]
 Type=Application
@@ -293,14 +302,22 @@ X-GNOME-Autostart-enabled=true
     if (execLine == null) return false;
     final execValue = execLine.substring(5).trim();
     if (execValue.isEmpty) return false;
-    return _parseDesktopExecArgs(execValue).contains('--background');
+    final args = _parseDesktopExecArgs(execValue);
+    if (args.isEmpty) return false;
+    if (args.first != Platform.resolvedExecutable) return false;
+    final startupArgs = args.skip(1);
+    return startupArgs.contains('--autostart') || startupArgs.contains('--background');
   }
 }
 
 class StartupService {
-  static Future<bool> setLaunchAtStartup(bool enabled) async {
-    if (Platform.isWindows) return WindowsStartupService.setLaunchAtStartup(enabled);
-    if (Platform.isLinux) return LinuxStartupService.setLaunchAtStartup(enabled);
+  static Future<bool> setLaunchAtStartup(bool enabled, {required bool showMainWindowOnStartup}) async {
+    if (Platform.isWindows) {
+      return WindowsStartupService.setLaunchAtStartup(enabled, showMainWindowOnStartup: showMainWindowOnStartup);
+    }
+    if (Platform.isLinux) {
+      return LinuxStartupService.setLaunchAtStartup(enabled, showMainWindowOnStartup: showMainWindowOnStartup);
+    }
     return false;
   }
 
@@ -382,6 +399,7 @@ class DeviceMonitorController extends ChangeNotifier {
   Timer? _startupRetryTimer;
 
   bool launchAtStartup = false;
+  bool showMainWindowOnStartup = false;
   bool backgroundMonitor = true;
   bool lowBatteryAlert = true;
 
@@ -395,8 +413,14 @@ class DeviceMonitorController extends ChangeNotifier {
   final Map<String, bool> _hasAlertedLowBattery = {};
   void Function(String message)? onShowAlert;
 
-  Future<void> updateSettings({bool? startup, bool? background, bool? lowBattery}) async {
+  Future<void> updateSettings({
+    bool? startup,
+    bool? showMainWindowOnStartup,
+    bool? background,
+    bool? lowBattery,
+  }) async {
     if (startup != null) launchAtStartup = startup;
+    if (showMainWindowOnStartup != null) this.showMainWindowOnStartup = showMainWindowOnStartup;
     if (background != null) backgroundMonitor = background;
     if (lowBattery != null) lowBatteryAlert = lowBattery;
     notifyListeners();
@@ -704,7 +728,8 @@ class GlassBottomBar extends StatelessWidget {
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  final startInBackground = args.contains('--background') || args.contains('--autostart');
+  final launchedByAutostart = args.contains('--autostart');
+  final hasBackgroundFlag = args.contains('--background');
 
   // 初始化 INI
   await ConfigService.init();
@@ -716,6 +741,7 @@ Future<void> main(List<String> args) async {
 
   // 应用全局设置（来自 INI）
   globalMonitor.launchAtStartup = ini.launchAtStartup;
+  globalMonitor.showMainWindowOnStartup = ini.showMainWindowOnStartup;
   globalMonitor.backgroundMonitor = ini.backgroundMonitor;
   globalMonitor.lowBatteryAlert = ini.lowBatteryAlert;
 
@@ -736,6 +762,8 @@ Future<void> main(List<String> args) async {
       title: '外设电量',
     );
     await windowManager.waitUntilReadyToShow(options, () async {
+      final startInBackground = hasBackgroundFlag ||
+          (launchedByAutostart && !globalMonitor.showMainWindowOnStartup);
       if (!startInBackground) {
         await windowManager.show();
         await windowManager.focus();
@@ -1244,6 +1272,16 @@ class MockSwitchesPage extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Column(
                 children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(22, 6, 22, 2),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '启动选项',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
                   buildTile(
                     value: globalMonitor.launchAtStartup,
                     title: '开机启动',
@@ -1251,7 +1289,10 @@ class MockSwitchesPage extends StatelessWidget {
                     onChanged: (v) async {
                       await globalMonitor.updateSettings(startup: v);
 
-                      final ok = await StartupService.setLaunchAtStartup(v);
+                      final ok = await StartupService.setLaunchAtStartup(
+                        v,
+                        showMainWindowOnStartup: globalMonitor.showMainWindowOnStartup,
+                      );
                       if (!ok && context.mounted) {
                         await globalMonitor.updateSettings(startup: !v);
                         ScaffoldMessenger.of(context).showSnackBar(
@@ -1264,6 +1305,42 @@ class MockSwitchesPage extends StatelessWidget {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(v ? '已开启开机启动' : '已关闭开机启动'),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    },
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
+                    child: Divider(height: 1, color: dividerColor),
+                  ),
+                  buildTile(
+                    value: globalMonitor.showMainWindowOnStartup,
+                    title: '启动时显示主程序',
+                    subtitle: '开机启动后自动显示主程序窗口',
+                    onChanged: (v) async {
+                      await globalMonitor.updateSettings(showMainWindowOnStartup: v);
+                      if (globalMonitor.launchAtStartup) {
+                        final ok = await StartupService.setLaunchAtStartup(
+                          true,
+                          showMainWindowOnStartup: v,
+                        );
+                        if (!ok && context.mounted) {
+                          await globalMonitor.updateSettings(showMainWindowOnStartup: !v);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('设置启动显示主程序失败，请检查权限后重试'),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                          return;
+                        }
+                      }
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(v ? '启动时将显示主程序' : '启动时将保持后台运行'),
                             behavior: SnackBarBehavior.floating,
                           ),
                         );
