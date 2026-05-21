@@ -162,22 +162,22 @@ Future<void> _saveAllToIni() async {
   await ConfigService.save(data);
 }
 
+List<String> _buildStartupArgs(bool showMainWindowOnStartup) {
+  final args = <String>['--autostart'];
+  if (!showMainWindowOnStartup) {
+    args.add('--background');
+  }
+  return args;
+}
+
 // ==================== Windows 开机自启服务 ====================
 class WindowsStartupService {
   static const String _appName = 'ProjectYDeviceMonitor';
 
-  static String _buildStartupArgs(bool showMainWindowOnStartup) {
-    final args = <String>['--autostart'];
-    if (!showMainWindowOnStartup) {
-      args.add('--background');
-    }
-    return args.join(' ');
-  }
-
   static Future<bool> setLaunchAtStartup(bool enabled, {required bool showMainWindowOnStartup}) async {
     if (!Platform.isWindows) return false;
     final exePath = Platform.resolvedExecutable;
-    final quoted = '"$exePath" ${_buildStartupArgs(showMainWindowOnStartup)}';
+    final quoted = '"$exePath" ${_buildStartupArgs(showMainWindowOnStartup).join(' ')}';
 
     final args = enabled
         ? ['add', r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run', '/v', _appName, '/t', 'REG_SZ', '/d', quoted, '/f']
@@ -262,14 +262,6 @@ class LinuxStartupService {
     return File(p.join(dir.path, _desktopFileName));
   }
 
-  static String _buildStartupArgs(bool showMainWindowOnStartup) {
-    final args = <String>['--autostart'];
-    if (!showMainWindowOnStartup) {
-      args.add('--background');
-    }
-    return args.join(' ');
-  }
-
   static Future<bool> setLaunchAtStartup(bool enabled, {required bool showMainWindowOnStartup}) async {
     final file = await _desktopFile();
     if (file == null) return false;
@@ -281,10 +273,7 @@ class LinuxStartupService {
       return true;
     }
 
-    final execArgs = _buildStartupArgs(showMainWindowOnStartup)
-        .split(' ')
-        .map(_quoteDesktopExecArg)
-        .join(' ');
+    final execArgs = _buildStartupArgs(showMainWindowOnStartup).map(_quoteDesktopExecArg).join(' ');
     final exec = '${_quoteDesktopExecArg(Platform.resolvedExecutable)} $execArgs';
     await file.writeAsString('''
 [Desktop Entry]
@@ -315,9 +304,9 @@ X-GNOME-Autostart-enabled=true
     if (execValue.isEmpty) return false;
     final args = _parseDesktopExecArgs(execValue);
     if (args.isEmpty) return false;
-    return args.first == Platform.resolvedExecutable ||
-        args.contains('--autostart') ||
-        args.contains('--background');
+    if (args.first != Platform.resolvedExecutable) return false;
+    final startupArgs = args.skip(1);
+    return startupArgs.contains('--autostart') || startupArgs.contains('--background');
   }
 }
 
