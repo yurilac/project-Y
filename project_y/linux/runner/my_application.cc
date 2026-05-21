@@ -86,16 +86,19 @@ static gboolean my_application_local_command_line(GApplication* application,
                                                   gchar*** arguments,
                                                   int* exit_status) {
   MyApplication* self = MY_APPLICATION(application);
+  // Strip out the first argument as it is the binary name.
+  char** dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  self->dart_entrypoint_arguments = dart_entrypoint_arguments;
+
   self->start_hidden = FALSE;
-  for (gint i = 1; (*arguments)[i] != nullptr; ++i) {
-    if (g_strcmp0((*arguments)[i], "--background") == 0 ||
-        g_strcmp0((*arguments)[i], "--autostart") == 0) {
+  for (gint i = 0; self->dart_entrypoint_arguments[i] != nullptr; ++i) {
+    if (g_strcmp0(self->dart_entrypoint_arguments[i], "--background") == 0 ||
+        g_strcmp0(self->dart_entrypoint_arguments[i], "--autostart") == 0) {
       self->start_hidden = TRUE;
       break;
     }
   }
-  // Strip out the first argument as it is the binary name.
-  self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {

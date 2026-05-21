@@ -190,9 +190,57 @@ class WindowsStartupService {
 }
 
 class LinuxStartupService {
+  static const String _appName = 'Project Y';
   static const String _desktopFileName = 'project_y.desktop';
 
-  static String _escapeDesktopExecArg(String value) => value.replaceAll('\\', r'\\').replaceAll(' ', r'\ ');
+  static String _quoteDesktopExecArg(String value) {
+    final escaped = value
+        .replaceAll('\\', r'\\')
+        .replaceAll('"', r'\"')
+        .replaceAll('%', '%%')
+        .replaceAll('\n', r'\n');
+    return '"$escaped"';
+  }
+
+  static List<String> _parseDesktopExecArgs(String value) {
+    final args = <String>[];
+    var current = StringBuffer();
+    var inQuotes = false;
+    var escaped = false;
+
+    for (final rune in value.runes) {
+      final char = String.fromCharCode(rune);
+      if (escaped) {
+        current.write(char);
+        escaped = false;
+        continue;
+      }
+      if (char == '\\') {
+        escaped = true;
+        continue;
+      }
+      if (char == '"') {
+        inQuotes = !inQuotes;
+        continue;
+      }
+      if (!inQuotes && char.trim().isEmpty) {
+        if (current.isNotEmpty) {
+          args.add(current.toString());
+          current = StringBuffer();
+        }
+        continue;
+      }
+      current.write(char);
+    }
+
+    if (escaped) {
+      current.write('\\');
+    }
+    if (current.isNotEmpty) {
+      args.add(current.toString());
+    }
+    return args;
+  }
 
   static Future<File?> _desktopFile() async {
     if (!Platform.isLinux) return null;
@@ -216,12 +264,13 @@ class LinuxStartupService {
       return true;
     }
 
-    final exec = '${_escapeDesktopExecArg(Platform.resolvedExecutable)} --background';
+    final exec =
+        '${_quoteDesktopExecArg(Platform.resolvedExecutable)} ${_quoteDesktopExecArg('--background')}';
     await file.writeAsString('''
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name=Project Y
+Name=$_appName
 Exec=$exec
 Terminal=false
 X-GNOME-Autostart-enabled=true
@@ -233,7 +282,18 @@ X-GNOME-Autostart-enabled=true
     final file = await _desktopFile();
     if (file == null || !await file.exists()) return false;
     final content = await file.readAsString();
-    return content.contains('--background');
+    String? execLine;
+    for (final line in content.split('\n')) {
+      final trimmed = line.trim();
+      if (trimmed.startsWith('Exec=')) {
+        execLine = trimmed;
+        break;
+      }
+    }
+    if (execLine == null) return false;
+    final execValue = execLine.substring(5).trim();
+    if (execValue.isEmpty) return false;
+    return _parseDesktopExecArgs(execValue).contains('--background');
   }
 }
 
